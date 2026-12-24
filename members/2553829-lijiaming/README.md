@@ -3,16 +3,63 @@
 **李佳明 · 学号 2553829 · 第 51 组**  
 2026 年《程序设计范式》期末项目 · C++17 · Cocos2d-x 4.0 · Win32
 
-本目录归档我在黄楚雄单机交接版上负责的扩展。优先检查 [事件结算](Classes/Expansion/Events/EventManager.cpp)、[单卡强化](Classes/Expansion/Upgrade/CardUpgrade.cpp) 和 [存档恢复](Classes/Persistence/AdventureRestore.cpp)。联机及原始单机核心由其他成员负责。
+我负责单机冒险中的随机事件、营地卡牌强化、地图存读档、战斗统计和历史记录。单机基础工程由黄楚雄提供，联机由另一位组员负责。
 
-## 代码导览
+## 游戏里怎么验证
 
-| 模块 | 实现入口 | 游戏内核查方法 |
+- 普通战和分支战领奖后，地图各有一个可选的问号节点。完成事件后保存、读档，再次查看节点，检查奖励是否只能领一次。
+- 在简单、正常或困难难度下，进入首领前营地。选两张同名牌中的一张强化，进入战斗后查看哪张带加号。强化和休整、补牌共用一次机会。
+- 在地图上保存，重启后读档，核对生命、强化和事件结果。冒险结束后从主菜单查看历史，按角色和难度筛选，比较不同路线的战斗数据。
+
+## 新增的 16 个游戏实现文件
+
+| 功能 | 文件 | 用途 |
 | --- | --- | --- |
-| 随机事件 | [效果与选项](Classes/Expansion/Events/EventCatalog.cpp) · [场景](Classes/Expansion/Events/EventScene.cpp) · [冒险接口](Classes/Expansion/Events/AdventureEventAccess.cpp) | 普通战领奖后、分支战领奖后各有一个可选问号节点。八种事件可改变生命、牌组或遗物。确认后回到地图，读档不能重复领奖。 |
-| 营地强化 | [卡牌实例](Classes/Expansion/Upgrade/CardUpgrade.h) · [强化界面](Classes/Expansion/Upgrade/UpgradePanel.cpp) | 简单、正常或困难难度下，在首领前营地选一张牌强化。仅该副本带加号，保留原有品质机制。 |
-| 地图存档 | [文件校验](Classes/Persistence/RecordFile.cpp) · [快照](Classes/Persistence/AdventureSave.cpp) · [事件编解码](Classes/Expansion/Persistence/EventStateCodec.cpp) | 在地图保存，重启读取，核对生命、强化和事件结果。战斗中不提供即时保存。 |
-| 统计与历史 | [会话](Classes/Statistics/AdventureSession.cpp) · [历史](Classes/Statistics/AdventureHistory.cpp) · [总览](Classes/Statistics/HistoryOverview.cpp) · [面板](Classes/PersonalUi/ProgressPanels.cpp) | 结算后从主菜单查看逐战数据，按角色和难度筛选并比较路线。 |
+| 随机事件 | [AdventureEventAccess.cpp](Classes/Expansion/Events/AdventureEventAccess.cpp) | 从地图进入事件，把选择结果写回冒险 |
+| 随机事件 | [EventCatalog.cpp](Classes/Expansion/Events/EventCatalog.cpp) | 定义八种事件、可选操作和效果 |
+| 随机事件 | [EventManager.cpp](Classes/Expansion/Events/EventManager.cpp) | 抽取事件、判断选项是否合法、阻止重复领奖 |
+| 随机事件 | [EventScene.cpp](Classes/Expansion/Events/EventScene.cpp) | 显示事件、处理选牌和返回地图 |
+| 事件存档 | [EventStateCodec.cpp](Classes/Expansion/Persistence/EventStateCodec.cpp) | 保存和读取节点及结算状态 |
+| 营地强化 | [AdventureUpgrade.cpp](Classes/Expansion/Upgrade/AdventureUpgrade.cpp) | 检查营地机会并记录所选的卡牌位置 |
+| 营地强化 | [CardUpgrade.cpp](Classes/Expansion/Upgrade/CardUpgrade.cpp) | 计算强化后的数值，限制每个副本只能强化一次 |
+| 营地强化 | [UpgradePanel.cpp](Classes/Expansion/Upgrade/UpgradePanel.cpp) | 显示选牌面板和强化前后对比 |
+| 地图存档 | [AdventureRestore.cpp](Classes/Persistence/AdventureRestore.cpp) | 把读出的数据恢复为可以继续的冒险 |
+| 地图存档 | [AdventureSave.cpp](Classes/Persistence/AdventureSave.cpp) | 生成、校验和读写地图快照 |
+| 地图存档 | [RecordFile.cpp](Classes/Persistence/RecordFile.cpp) | 检查文件版本、长度和校验值，处理文件写入失败 |
+| 个人界面 | [PersonalProgress.cpp](Classes/PersonalUi/PersonalProgress.cpp) | 衔接新局、读档、战斗统计和历史写入 |
+| 个人界面 | [ProgressPanels.cpp](Classes/PersonalUi/ProgressPanels.cpp) | 绘制存读档提示、历史列表和筛选控件 |
+| 统计与历史 | [AdventureHistory.cpp](Classes/Statistics/AdventureHistory.cpp) | 累计出牌、伤害等战斗数据，读写冒险历史 |
+| 统计与历史 | [AdventureSession.cpp](Classes/Statistics/AdventureSession.cpp) | 把读档前后的多场战斗记在同一局中 |
+| 统计与历史 | [HistoryOverview.cpp](Classes/Statistics/HistoryOverview.cpp) | 按角色、难度筛选，比较路线数据 |
+
+## 组员原有的 6 个接入文件
+
+下表链接指向黄楚雄交接时的源码。我的贡献只包括[接入补丁](integration.patch)中对应的改动。补丁还涉及 4 个头文件和 2 个 CMake 文件，完整路径见[逐文件对照表](comparison.csv)。
+
+| 功能 | 文件 | 用途 |
+| --- | --- | --- |
+| 冒险流程 | [AdventureRun.cpp](../2554411-huangchuxiong/Classes/AdventureRun.cpp) | 把事件对牌组的改动带入后续战斗 |
+| 战斗界面 | [BattleHud.cpp](../2554411-huangchuxiong/Classes/BattleHud.cpp) | 在手牌和牌组中显示强化标记 |
+| 战斗场景 | [BattleScene.cpp](../2554411-huangchuxiong/Classes/BattleScene.cpp) | 传入强化状态、额外遗物，收集战斗结果 |
+| 主菜单 | [MainMenuLanding.cpp](../2554411-huangchuxiong/Classes/MainMenuLanding.cpp) | 增加读档和历史入口 |
+| 地图和菜单 | [MainMenuScene.cpp](../2554411-huangchuxiong/Classes/MainMenuScene.cpp) | 接入问号节点、营地面板、存档和历史 |
+| 战斗规则 | [SoloCombat.cpp](../2554411-huangchuxiong/Classes/SoloCombat.cpp) | 抽牌和弃牌时保留强化标记，结算强化效果和额外遗物 |
+
+## 新增的 9 个测试文件
+
+| 功能 | 文件 | 用途 |
+| --- | --- | --- |
+| 冒险验收 | [AdventureAcceptance.cpp](Tests/Acceptance/AdventureAcceptance.cpp) | 检查单机规则及边界情况 |
+| 卡牌强化 | [CardUpgradeIntegrationTest.cpp](Tests/Expansion/CardUpgradeIntegrationTest.cpp) | 验证强化牌进入冒险和战斗后的效果 |
+| 卡牌强化 | [CardUpgradeTest.cpp](Tests/Expansion/CardUpgradeTest.cpp) | 验证数值、同名副本互相独立和重复强化限制 |
+| 随机事件 | [EventAdventureIntegrationTest.cpp](Tests/Expansion/EventAdventureIntegrationTest.cpp) | 验证地图流程、后续战斗和读档结果 |
+| 随机事件 | [EventSystemTest.cpp](Tests/Expansion/EventSystemTest.cpp) | 验证抽取、选项限制与结算 |
+| 读档 | [AdventureRestoreTest.cpp](Tests/Persistence/AdventureRestoreTest.cpp) | 验证读档后能从正确的地图节点继续 |
+| 重启续玩 | [CheckpointRestartTest.cpp](Tests/Persistence/CheckpointRestartTest.cpp) | 分两次启动程序检查记录能否恢复 |
+| 文件读写 | [PersistenceTest.cpp](Tests/Persistence/PersistenceTest.cpp) | 检查版本和损坏记录处理 |
+| 统计 | [StatisticsTest.cpp](Tests/Statistics/StatisticsTest.cpp) | 检查战斗数据累计和历史记录 |
+
+## 三个 C++ 设计选择
 
 [事件接口](Classes/Expansion/Events/AdventureEvent.h) 中，EventEffect 用虚函数把选项检查和执行分开，新增效果时复用统一结算流程。std::vector 保存有顺序的卡牌实例，能区分同名副本。std::optional 表达未指定目标或未获得奖励，避免用合法下标 0 表示空值。
 
@@ -28,9 +75,8 @@
 
 2026-12-24 在组仓库基线 `3dfc562` 的临时副本实测 Win32 Release 共 10/10 通过。原有 Adventure 1 项，[Acceptance](Tests/Acceptance/) 含验收、存档、重启及统计 5 项，[Expansion](Tests/Expansion/) 含升级和事件 4 项。MSBuild 对临时路径提示 MSB8029。本次未运行图形界面或联机测试。
 
-## 归属与交付边界
+## 分工和 AI 使用
 
-- [逐文件对照表](comparison.csv) 中 new 是个人模块 30 份源码、12 份测试及配置、8 份阶段文档。integration 是 13 份共同文件的接入差异，仅提交补丁。SHA-256 按 LF 换行计算，基线来自原交接 ZIP，接入版是个人交付时的版本。
-- 黄楚雄的源文件、原测试、素材、引擎和团队最终联机整合版均不重复收录。完整游戏的构建、启动和联机准备请使用团队交付包。不要将补丁直接应用到团队终版。
-- [个人贡献](docs/MyContribution.md)、[升级交付](docs/Expansion/CardUpgradeDelivery.md)、[事件交付](docs/Expansion/RandomEventDelivery.md) 按阶段记录接口变化和 AI 使用。文档中的 Git 状态与测试结论对应各自交接时间。
-- Codex 生成个人模块代码、接入差异、测试及文档，并辅助本次归档与验证。提交时间反映集中归档时间。课程要求的 AI 对话原文需另随课程材料提交，本目录未公开私人对话。
+我提出了功能需求和接入限制，包括只在地图存档、强化只作用于选中的副本，以及读档后不能重复领取事件奖励。Codex 根据这些要求生成了上表的新增实现、配套头文件、接入补丁、测试及文档，并执行了编译和自动化验证。相关 AI 对话原文需随课程材料另交。
+
+本分支集中归档了个人交接版。早期文档中的开发计划和 Git 状态对应当时的进度。各阶段实现见[存档与统计](docs/MyContribution.md)、[卡牌强化](docs/Expansion/CardUpgradeDelivery.md)和[随机事件](docs/Expansion/RandomEventDelivery.md)。完整游戏和联机运行方式以小组最终交付包为准。
