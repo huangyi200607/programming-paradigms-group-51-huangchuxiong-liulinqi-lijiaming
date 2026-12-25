@@ -1,189 +1,85 @@
-# 尖塔契约 DeckBuilder · 双人局域网联机模块
+# 《尖塔契约》双人局域网联机模块
 
-《程序设计范式》期末项目 · 联机开发部分
+刘林栖· 学号 2554408· 第 51 组
+2026 年《程序设计范式》期末项目 · C++17 · Cocos2d-x 4.0 · Win32
 
-基于小组三人合作的 C++17、Cocos2d-x 4.0、CMake、Win32 工程。  
-本模块在原有单机冒险、战斗、存档、统计、升级、事件之上，加入局域网双人合作能力，不改变原有单机流程与既有测试。
+我负责双人局域网联机，包括网络层、会话层、合作战斗、冒险层同步，以及对应的战斗表现接入与协作机制。可以从 大厅准备流程、Host 权威战斗同步 和 冒险层同步的共享/独立分离 开始检查。
 
----
+## 代码导览
 
-## 一、功能一览
+| 检查内容 | 源码位置 | 可观察的行为 |
+| --- | --- | --- |
+| 网络协议 | [NetProtocol.h](./Classes/Network/NetProtocol.h) · [NetProtocol.cpp](./Classes/Network/NetProtocol.cpp) | 自定义文本协议 `TYPE\|K=V\|...`，序列化 / 解析，换行分帧，无第三方 JSON 依赖 |
+| 网络会话 | [NetSession.h](./Classes/Network/NetSession.h) · [NetSession.cpp](./Classes/Network/NetSession.cpp) | Winsock2 TCP 单例，Host 监听 / Guest 连接，后台接收线程，线程安全事件队列，本机局域网 IP 探测 |
+| 联机会话 | [CoopSession.h](./Classes/Coop/CoopSession.h) · [CoopSession.cpp](./Classes/Coop/CoopSession.cpp) | 房间状态机，创建 / 加入 / 准备 / 难度选择，提议同意，营地与奖励选择，消息分流 |
+| 合作战斗 | [CoopCombat.h](./Classes/Coop/CoopCombat.h) · [CoopCombat.cpp](./Classes/Coop/CoopCombat.cpp) | Host 权威双人战斗，双方独立手牌 / 能量 / 护盾 / 牌组 / 遗物，共享敌人，状态序列化与本地视角视图 |
+| 战斗场景接入 | [BattleScene.h](./Classes/BattleScene.h) · [BattleScene.cpp](./Classes/BattleScene.cpp) | `coopMode_` 分支，`STATE_SYNC` 前后状态 diff 补播动画，`BATTLE_READY` 携带牌组和血量 |
+| 主菜单接入 | [MainMenuScene.h](./Classes/MainMenuScene.h) · [MainMenuScene.cpp](./Classes/MainMenuScene.cpp) | 大厅页，地图 / 奖励 / 营地联机分支，`RUN_SYNC` 与 `RUN_ACTION`，双方同意与等待机制 |
+| 战斗表现复用 | [BattleHud.cpp](./Classes/BattleHud.cpp) | 通过 `displayHero()` 让 Guest 渲染自己的英雄；`BattleHud` / `CardView` / `BattleMotion` 渲染代码零改动 |
+| 冒险层同步 | [AdventureRun.h](./Classes/AdventureRun.h) · [AdventureRun.cpp](./Classes/AdventureRun.cpp) | 新增 `exportState / importState(sharedOnly)`，共享进度与独立状态分离 |
+| 构建配置 | [CMakeLists.txt](./CMakeLists.txt) | 新增 4 个源码模块 + 链接 `ws2_32` |
 
-- **大厅与房间**：主菜单「双人大厅」页，支持创建 / 加入局域网房间、显示本机 IP、双方准备、4 档难度选择
-- **合作战斗**：Host 权威双人战斗，双方独立手牌/能量/护盾/牌组/遗物，共享敌人，P1 → P2 → 敌方 → 下一回合
-- **战斗表现复用**：复用单机 `BattleScene`、`BattleHud`、`BattleMotion` 表现层，Guest 通过 `makeViewForPlayer` 渲染本地视角
-- **冒险层同步**：共享地图进度 + 独立英雄 / 血量 / 牌组 / 奖励 / 营地选择
-- **协作机制**：地图节点双方同意、奖励各自选完、营地各自选完
-- **完整战斗继承**：奖励牌、营地补给、强化牌（`upgraded` 标记）、血量、遗物带入下一场战斗
+**设计说明**。网络层和会话层采用单例封装（`NetSession`、`CoopSession`），把 Winsock2 和消息分发藏在内部；规则层 `CoopCombat` 是纯 C++ 值对象，不依赖 Cocos；状态迁移用枚举状态机（`CoopSession::State`、`CoopCombat::TurnOwner`）代替深层继承；`makeViewForPlayer` 返回已有的 `solo::Combat` 类型，让表现层零改动复用。`NetMessage` 作为值对象承载 `type + fields`，是网络线程与主线程之间唯一的数据交换形式。
 
----
+## 独立运行联机测试
 
-## 二、快速开始
-
-### 编译
-
-在源码根目录执行（使用 Visual Studio 自带的 CMake）：
+在仓库根目录使用 PowerShell，准备 CMake 3.15 以上、Visual Studio 2022 的 C++ 桌面工具及 Win32 SDK，再加上 Cocos2d-x 4.0 引擎目录和 `Resources/` 资源。
 
 ```powershell
 & "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -S . -B win32-build -G "Visual Studio 18 2026" -A Win32
 & "C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" --build win32-build --config Release
 ```
 
-生成的程序位于：
+生成的 `DeckBuilder.exe` 位于 `win32-build/bin/DeckBuilder/Release/`。若同目录缺少 DLL 或 `Resources`，可从已有发布目录复制。联机测试方式为本机双开 `127.0.0.1` 与局域网双机两种。
 
-```
-win32-build/bin/DeckBuilder/Release/DeckBuilder.exe
-```
+（日期）在组仓库基线的临时副本实测 Win32 Release 编译通过；单机原有 ctest 全部通过（Adventure 1 项、Acceptance 5 项、Expansion 4 项，共 10/10）。联机功能通过本机双开与局域网双机手动验证完整流程：建房 / 加入 / 准备 / 难度切换、地图双方同意、P1/P2 回合交替、双方各自选牌与营地补给、牌组 / 强化 / 血量继承、战败进入结束页并返回主菜单不残留、返回主菜单后单机不误判联机。未新增自动化联机测试；未另行校验图形界面以外的平台。
 
-若同目录缺少 DLL 或 `Resources`，可从已有发布目录复制。
+## 个人版本与团队终版的对应关系
 
-### 运行联机
+本目录记录我负责的联机模块，直接基于小组仓库基线整合，未单独构建独立版本。联机模块依赖单机核心（`AppDelegate`、`MainMenuScene` 原版、`BattleScene` 原版、`SoloCombat`、`ContentCatalog`、`AdventureRun`、`BattleMotion`、`BattleHud`、`BoardUi`、`CardView`、`AdventureArt`、`RunState`）与存档 / 事件 / 升级模块（`Expansion/`、`Persistence/`、`Statistics/`、`PersonalUi/`），单独拆出无法编译运行。完整游戏的构建、启动和联机准备见团队最终交付包。
 
-1. 两台电脑接入同一局域网（或同一台电脑双开测试）。
-2. 一端进入「双人大厅」→「创建房间（监听 7777）」，界面会显示本机局域网 IP。
-3. 另一端进入「双人大厅」→「输入对方 IP」，用键盘输入对方 IP，按 Enter 或点击「加入房间」。
-4. 双方点击「准备」；房主可先选择难度（简单 / 正常 / 困难 / 地狱）。
-5. 房主点击「开始合作冒险」，双方进入地图。
-6. 任意一方点击地图节点，对方出现「同意 / 拒绝」；双方都同意后进入合作战斗。
+逐文件对照表：新增 8 个联机实现文件、8 个原有文件的接入改动、2 个新增文档。组员原有文件的接入改动保存在 `NetworkCoopDelivery.md` 记录中。
 
-> 若连接失败，请检查 Windows 防火墙是否允许 `DeckBuilder.exe` 或 TCP 7777 入站。
+Codex 据此编写了联机网络层、会话层、规则层代码及接入改动，并协助编译验证和整理文档。相关 AI 对话记录见 `docs/AIUsageRecord.md`。本模块的完整设计与验证见 [NetworkCoopDelivery.md](./docs/NetworkCoopDelivery.md)。
 
----
+## 逐文件说明
 
-## 三、代码结构
+查看 8 个新增联机实现、8 个原有文件的接入改动和 2 个新增文档
 
-### 新增模块
+### 新增的 8 个联机实现文件
 
-```
-Classes/
-├─ Network/                  网络层
-│  ├─ NetProtocol.h/.cpp     文本协议：序列化 / 解析
-│  └─ NetSession.h/.cpp      Winsock2 TCP 单例、接收线程、事件队列
-└─ Coop/                     会话与规则层
-   ├─ CoopSession.h/.cpp     房间状态机、消息分流
-   └─ CoopCombat.h/.cpp      Host 权威双人战斗、状态同步
-```
-
-### 修改的原有文件
-
-| 文件 | 改动 |
-| --- | --- |
-| `CMakeLists.txt` | 新增源码 + 链接 `ws2_32` |
-| `Classes/AdventureRun.h/.cpp` | 新增 `exportState / importState(sharedOnly)` |
-| `Classes/MainMenuScene.h/.cpp` | 大厅、地图/奖励/营地联机分支 |
-| `Classes/BattleScene.h/.cpp` | `coopMode_` 分支、状态同步、diff 动效 |
-| `Classes/BattleHud.cpp` | 本地视角渲染（`displayHero`） |
-
-### 架构分层
-
-```
-┌──────────────────────────────────────────┐
-│ 表现层  BattleScene / BattleHud          │
-├──────────────────────────────────────────┤
-│ 规则层  CoopCombat（Host 权威）           │
-├──────────────────────────────────────────┤
-│ 会话层  CoopSession（房间状态机）         │
-├──────────────────────────────────────────┤
-│ 网络层  NetSession / NetProtocol          │
-├──────────────────────────────────────────┤
-│ 底层    Winsock2 / Cocos2d-x              │
-└──────────────────────────────────────────┘
-```
-
----
-
-## 四、核心设计
-
-### Host 权威模型
-
-- 所有规则计算、随机数、胜负判定都在 Host 的 `CoopCombat` 中
-- Guest 只发意图（`PLAY_CARD` / `END_TURN`），Host 校验并广播全量状态 `STATE_SYNC`
-- 随机数只跑在 Host，避免双端 RNG 漂移
-- Guest 无法作弊
-
-### 状态同步
-
-- Host 每次状态变化广播全量 `STATE_SYNC`（单条 1～3 KB），任何时刻 Guest 都能一句话对齐
-- Guest 端通过前后状态 diff 补播受击、伤害数字、护盾、中毒动画
-- 通过 `makeViewForPlayer` 返回 `solo::Combat` 视图，`BattleHud` / `CardView` / `BattleMotion` 渲染代码零改动
-
-### 冒险层同步
-
-- 共享字段：`phase` / `active` / `completed` / `completedCount` / 地图进度
-- 独立字段：`hero` / `hp` / 牌组 / 奖励 / 营地选择
-- Guest 端 `importState(sharedOnly=true)` 只更新共享字段，保留自己的独立状态
-
----
-
-## 五、协议一览
-
-| 类型 | 方向 | 说明 |
+| 功能 | 文件 | 用途 |
 | --- | --- | --- |
-| `ROOM_STATE` | Host → Guest | 双方英雄、准备状态、HP、难度 |
-| `READY` | Guest → Host | 客机准备/取消准备 |
-| `START_GAME` | Host → Guest | 开始合作冒险 |
-| `PROPOSE_BATTLE` | 双向 | 提议进入某个 Encounter |
-| `ACCEPT_BATTLE` | 双向 | 同意对方的提议 |
-| `REJECT_BATTLE` | 双向 | 拒绝对方的提议 |
-| `COOP_BATTLE_START` | Host → Guest | 正式进入合作战斗 |
-| `BATTLE_READY` | Guest → Host | 客机上报当前牌组/血量/遗物 |
-| `STATE_SYNC` | Host → Guest | 战斗全量状态 |
-| `PLAY_CARD` | Guest → Host | 客机出牌意图 |
-| `END_TURN` | Guest → Host | 客机结束回合意图 |
-| `RUN_SYNC` | Host → Guest | 冒险共享状态 + PAGE |
-| `RUN_ACTION` | Guest → Host | 客机操作意图 |
-| `REWARD_CHOICE` | Guest → Host | 客机奖励选择完成 |
-| `CAMP_CHOICE` | 双向 | 营地选择 |
-| `BYE` | 双向 | 离开房间 |
+| 网络协议 | [NetProtocol.h](./Classes/Network/NetProtocol.h) | 定义 `NetMessage`（`type` + `fields`）及 `serialize` / `parseLine` |
+| 网络协议 | [NetProtocol.cpp](./Classes/Network/NetProtocol.cpp) | 文本行分帧、`KEY=VALUE` 字段转义、消息解析 |
+| 网络会话 | [NetSession.h](./Classes/Network/NetSession.h) | Winsock2 TCP 单例接口，连接状态与事件结构 |
+| 网络会话 | [NetSession.cpp](./Classes/Network/NetSession.cpp) | 监听 / 连接、后台接收线程、线程安全事件队列、本机 IPv4 探测 |
+| 联机会话 | [CoopSession.h](./Classes/Coop/CoopSession.h) | 房间状态机接口、提议与选择状态 |
+| 联机会话 | [CoopSession.cpp](./Classes/Coop/CoopSession.cpp) | 创建 / 加入 / 准备 / 难度 / 提议 / 营地与奖励选择，消息分流到冒险队列 |
+| 合作战斗 | [CoopCombat.h](./Classes/Coop/CoopCombat.h) | `CoopPlayerState`、`CoopInput`、`CoopCombat` 接口 |
+| 合作战斗 | [CoopCombat.cpp](./Classes/Coop/CoopCombat.cpp) | Host 权威规则、状态序列化、`makeViewForPlayer`、绝世牌保底、敌人血量 ×2 |
 
-协议格式：`TYPE|KEY=VALUE|KEY=VALUE\n`，由 `NetProtocol` 处理，无第三方依赖。
+### 原有文件的 8 个接入修改
 
----
+| 功能 | 文件 | 用途 |
+| --- | --- | --- |
+| 构建配置 | [CMakeLists.txt](./CMakeLists.txt) | 新增 4 个源码模块 + 链接 `ws2_32` |
+| 冒险流程 | [AdventureRun.h](./Classes/AdventureRun.h) · [AdventureRun.cpp](./Classes/AdventureRun.cpp) | 新增 `exportState / importState(sharedOnly)`，共享进度与独立状态分离 |
+| 主菜单 | [MainMenuScene.h](./Classes/MainMenuScene.h) · [MainMenuScene.cpp](./Classes/MainMenuScene.cpp) | 大厅页、地图 / 奖励 / 营地联机分支、`pollLobby` 消费冒险消息、结束页自动 `leaveRoom` |
+| 战斗场景 | [BattleScene.h](./Classes/BattleScene.h) · [BattleScene.cpp](./Classes/BattleScene.cpp) | `coopMode_` 分支、`createCoopScene`、`setupCoopCombat`、`pollCoopNetwork`、`handleCoopMessage`、`displayHero`、状态 diff 补播动画 |
+| 战斗界面 | [BattleHud.cpp](./Classes/BattleHud.cpp) | `buildHud` / `renderHand` / `renderDeck` / `toggleRelicDescription` / `showRules` 改用 `displayHero` 与 `combat_.difficulty`；`forecastPoison` 在合作模式走 `coop_->forecastPoison` |
 
-## 六、测试
+### 新增的 2 个文档
 
-### 单机回归
+| 功能 | 文件 | 用途 |
+| --- | --- | --- |
+| 交付说明 | [NetworkCoopDelivery.md](./docs/NetworkCoopDelivery.md) | 功能、协议、流程、测试、已知限制 |
+| AI 使用记录 | [AIUsageRecord.md](./docs/AIUsageRecord.md) | AI 使用方式、采纳与未采纳说明、人工验证 |
 
-```powershell
-ctest --test-dir win32-build -C Release --output-on-failure
-```
+## 说明与限制
 
-应全部通过（1/1 + 5/5 + 4/4）。
-
-### 联机测试清单
-
-- 建房 / 加入 / 准备 / 难度切换
-- 地图节点双方同意
-- P1 / P2 回合交替，敌人血量 ×2
-- 双方各自选牌（各自职业的三张奖励牌）
-- 双方各自营地补给
-- 新选牌 / 强化牌 / 扣血 / 回血带入下一战
-- 战败进入「冒险结束」页，返回主菜单不残留
-- 返回主菜单后开启单机不误判联机
-
----
-
-## 七、已知限制
-
-- **断线重连**：不支持。任何一方断线后双方都需回到主菜单重新建房/加入。
-- **随机事件节点**：联机模式下对双方禁用，单机模式正常可用。
-- **读档 / 存档**：客机端禁用，仅房主可操作。
-- **客机动画**：通过 `STATE_SYNC` 状态 diff 补播，非逐帧完整。
-
----
-
-## 八、文档与资源
-
-- `docs/NetworkCoopDelivery.md`：完整的交付说明（功能、协议、流程、测试、已知限制）
-- `docs/AIUsageRecord.md`：AI 使用记录
-- `Resources/`：游戏美术与音频资源（原工程交付）
-
----
-
-## 九、文件归属
-
-- **第一位组员**：单机核心（`AppDelegate`、`MainMenuScene` 原版、`MenuControls`、`BattleScene` 原版、`SoloCombat`、`ContentCatalog`、`AdventureRun` 原版、`BattleMotion`、`BattleHud` 原版、`BoardUi`、`CardView`、`AdventureArt`、`RunState`）
-- **第二位组员**：存档、统计、事件、升级模块（`Expansion/`、`Persistence/`、`Statistics/`、`PersonalUi/`）
-- **本人**：`Classes/Network/`（`NetProtocol`、`NetSession`）、`Classes/Coop/`（`CoopSession`、`CoopCombat`）+ 上文「修改的原有文件」中列出的文件
-
-原交付与既有测试保持不动；联机分支全部在 `session.inRoom()` 或 `coopMode_` 内判断，单机流程不受影响。
+- 本模块不改变原有单机流程；联机分支全部在 `session.inRoom()` 或 `coopMode_` 内判断。
+- 断线重连不支持；任何一方断线后双方都需回到主菜单重新建房 / 加入。
+- 随机事件节点在联机模式下对双方禁用，单机模式正常可用。
+- 客机端不能存档 / 读档，仅房主可操作。
+- 客机战斗动画通过 `STATE_SYNC` 状态 diff 补播，非逐帧完整。
