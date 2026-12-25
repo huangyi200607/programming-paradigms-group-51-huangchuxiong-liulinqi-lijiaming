@@ -1,0 +1,934 @@
+--- a/Classes/AdventureRun.cpp
++++ b/Classes/AdventureRun.cpp
+@@ -3,10 +3,13 @@
+ #include <algorithm>
+ 
+ namespace deckbuilder {
+-AdventureRun::AdventureRun(Hero selection, Difficulty difficulty)
++AdventureRun::AdventureRun(Hero selection, Difficulty difficulty,
++                           std::optional<std::uint64_t> eventSeed)
+     : hero_(selection),
+       difficulty_(difficulty),
+-      hp_(ContentCatalog::heroMaxHp(selection, difficulty)) {}
++      hp_(ContentCatalog::heroMaxHp(selection, difficulty)) {
++  if (eventSeed) eventState_ = expansion::events::RunEventState{{*eventSeed}, {}};
++}
+ 
+ bool AdventureRun::canStart(Encounter encounter) const {
+   if (phase_ != Phase::Map || hp_ == 0) return false;
+@@ -112,12 +115,10 @@
+ }
+ 
+ std::vector<Card> AdventureRun::battleDeck() const {
+-  const auto& base = ContentCatalog::hero(hero_).startingDeck;
+-  const auto afterOpeningHand = base.begin() + BaseHandSize;
+-  std::vector<Card> deck(base.begin(), afterOpeningHand);
+-  // The current prototype draws the fifth card after earning a reward.
+-  deck.insert(deck.end(), rewards_.rbegin(), rewards_.rend());
+-  deck.insert(deck.end(), afterOpeningHand, base.end());
++  const auto entries = expansion::events::buildDeck(
++      hero_, rewards_, eventState_ ? &*eventState_ : nullptr);
++  std::vector<Card> deck;
++  for (const auto& entry : entries.value()) deck.push_back(entry.card);
+   return deck;
+ }
+ 
+--- a/Classes/AdventureRun.h
++++ b/Classes/AdventureRun.h
+@@ -1,17 +1,26 @@
+ #pragma once
+ 
+ #include <array>
++#include <memory>
++#include <optional>
+ #include <vector>
+ 
+ #include "ContentCatalog.h"
++#include "Expansion/Events/RunEvents.h"
+ 
+ namespace deckbuilder {
++namespace persistence {
++struct MapSnapshot;
++}
+ class AdventureRun {
+  public:
+   enum class Phase { Map, Battle, Reward, Victory, Defeat };
+ 
+   explicit AdventureRun(Hero selection,
+-                        Difficulty difficulty = Difficulty::Standard);
++                        Difficulty difficulty = Difficulty::Standard,
++                        std::optional<std::uint64_t> eventSeed = std::nullopt);
++  static std::unique_ptr<AdventureRun> restoreMap(
++      const persistence::MapSnapshot& snapshot);
+ 
+   Hero hero() const { return hero_; }
+   int hp() const { return hp_; }
+@@ -38,6 +47,22 @@
+   Card branchSupply() const;
+   bool restAtCamp();
+   bool takeCampCard();
++  bool canUpgradeAtCamp() const;
++  bool upgradeAtCamp(std::size_t index);
++  std::optional<std::size_t> upgradedDeckIndex() const { return upgradedDeckIndex_; }
++
++  bool canVisitEvent(std::size_t node) const;
++  const expansion::events::EventSlot* eventSlot(std::size_t node) const;
++  const expansion::events::AdventureEvent* openEvent(std::size_t node, std::uint64_t seed);
++  expansion::events::ChoiceStatus checkEventChoice(
++      std::size_t node, std::size_t choice,
++      std::optional<std::size_t> card = std::nullopt) const;
++  expansion::events::ChoiceStatus chooseEvent(
++      std::size_t node, std::size_t choice,
++      std::optional<std::size_t> card = std::nullopt);
++  const std::optional<expansion::events::RunEventState>& eventState() const { return eventState_; }
++  std::vector<Relic> eventRelics() const;
++  std::vector<Relic> equippedRelics() const;
+ 
+   void takeDamage(int amount);
+   void setBattleHealth(int hp);
+@@ -48,6 +73,7 @@
+   static constexpr unsigned BaseHandSize = 4;
+ 
+   void recordVictory();
++  expansion::events::EventContext eventContext() const;
+ 
+   Hero hero_;
+   Difficulty difficulty_;
+@@ -58,5 +84,7 @@
+   int completedCount_ = 0;
+   bool resupplied_ = false;
+   std::vector<Card> rewards_;
++  std::optional<std::size_t> upgradedDeckIndex_;
++  std::optional<expansion::events::RunEventState> eventState_;
+ };
+ }  // namespace deckbuilder
+--- a/Classes/BattleHud.cpp
++++ b/Classes/BattleHud.cpp
+@@ -684,17 +684,18 @@
+ 
+   hintPanel_->setVisible(hasSelection || !message_.empty());
+   if (hasSelection) {
+-    const auto card = combat_.hand[static_cast<std::size_t>(selected_)].card;
++    const auto item = combat_.hand[static_cast<std::size_t>(selected_)];
++    const auto card = item.card;
+     const auto data = cardInfo(card);
+     const auto theme = ui::cardTheme(data.kind);
+-    assignBoxed(hintTitle_, data.name, 292, 22, 20);
++    assignBoxed(hintTitle_, expansion::displayName(item.instance()), 292, 22, 20);
+     hintTitle_->setTextColor(Color4B(theme.accent));
+     std::string intent = enemyTarget ? "选择一名敌人" : "选择己方角色";
+     if (card == Card::ShieldBash) {
+-      const auto grade =
+-          combat_.hand[static_cast<std::size_t>(selected_)].fortune;
++      const int ratio = solo::shieldBashPercent(item.fortune) +
++                        expansion::upgradeValues(item.instance()).shieldRatioBonus;
+       const int damage = ContentCatalog::shieldBashDamage(
+-          combat_.shield, solo::shieldBashPercent(grade), combat_.weak > 0,
++          combat_.shield, ratio, combat_.weak > 0,
+           false, combat_.king);
+       intent = "对无易伤目标 " + std::to_string(damage) + " 伤害，不耗盾";
+     }
+@@ -744,7 +745,7 @@
+       face.illustration->removeAllChildren();
+       ui::cardFace(face.illustration, {0, 0, kCardWidth, kCardHeight},
+                    card.card, run_->hero(), false, true, card.fortune, shields,
+-                   !preview_);
++                   !preview_, card.upgraded);
+       face.shown = card;
+       face.shownShield = shields;
+     }
+@@ -883,19 +884,25 @@
+             Color4B(3, 5, 9, 245), -1);
+   ui::panel(root, {82, 62, 1116, 594}, ui::Panel, ui::Bronze, 12);
+   ui::text(root, "本局牌组", 116, 106, 38, ui::Gold);
+-  const auto deck = run_->battleDeck();
++  const auto types = run_->battleDeck();
++  std::vector<expansion::CardInstance> deck(types.begin(), types.end());
++  if (const auto slot = run_->upgradedDeckIndex()) deck[*slot].upgraded = true;
+   ui::text(root,
+            "共 " + std::to_string(deck.size()) +
+                " 张  ·  显示基础费用和效果，抽到手时按品级调整",
+            119, 153, 19, ui::Muted);
+   auto kinds = deck;
+-  std::sort(kinds.begin(), kinds.end());
++  std::sort(kinds.begin(), kinds.end(), [](const auto& left, const auto& right) {
++    if (left.card != right.card) return left.card < right.card;
++    return left.upgraded < right.upgraded;
++  });
+   kinds.erase(std::unique(kinds.begin(), kinds.end()), kinds.end());
+   for (std::size_t i = 0; i < kinds.size(); ++i) {
+     const auto card = kinds[i];
+     const float x = 113.0f + static_cast<float>(i % 5) * 206.0f;
+     const float y = 163.0f + static_cast<float>(i / 5) * 202.0f;
+-    ui::cardFace(root, {x, y, 120, 174}, card, run_->hero());
++    ui::cardFace(root, {x, y, 120, 174}, card.card, run_->hero(), false, true,
++                 solo::Fortune::Middle, -1, false, card.upgraded);
+     ui::text(root,
+              "× " + std::to_string(std::count(deck.begin(), deck.end(), card)),
+              x + 143, y + 80, 20, ui::Gold, true);
+--- a/Classes/BattleScene.cpp
++++ b/Classes/BattleScene.cpp
+@@ -1,4 +1,5 @@
+ #include "BattleScene.h"
++#include "PersonalUi/PersonalProgress.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -128,6 +129,7 @@
+   scene->run_ = std::move(run);
+   scene->encounter_ = encounter;
+   scene->preview_ = preview;
++  if (!preview) scene->statistics_.emplace(encounter);
+   scene->previewReturnRun_ = std::move(previewReturnRun);
+   scene->prepareBattle();
+   scene->scheduleUpdate();
+@@ -395,7 +397,9 @@
+                           run_->wins(),
+                           run_->openingHandSize(),
+                           run_->battleDeck(),
+-                          preview_};
++                          preview_,
++                          run_->upgradedDeckIndex(),
++                          run_->eventRelics()};
+   auto seed = static_cast<std::uint64_t>(
+       std::chrono::steady_clock::now().time_since_epoch().count());
+ #if defined(DECKBUILDER_COMBAT_REPLAY)
+@@ -491,7 +495,7 @@
+       break;
+   }
+   const bool guard = run_->hero() == Hero::Guard;
+-  relics_ = ContentCatalog::equippedRelics(run_->hero(), run_->wins());
++  relics_ = run_->equippedRelics();
+   addLog("中毒绕过敌盾 · 易伤 +50%");
+   addLog("虚弱 · 攻击 −25%");
+   addLog(guard ? "换回合最多保留 12 盾" : "换回合时护盾清零");
+@@ -686,7 +690,7 @@
+   played->setCascadeOpacityEnabled(true);
+   ui::cardFace(played, {-70, ui::Height - 101, 140, 202}, card.card,
+                run_->hero(), true, true, card.fortune,
+-               preview_ ? combat_.shield : -1, !preview_);
++               preview_ ? combat_.shield : -1, !preview_, card.upgraded);
+   played->setPosition(from.node->getPosition());
+   played->setScale(from.node->getScale());
+   played->setRotation(from.node->getRotation());
+@@ -764,6 +768,7 @@
+     return;
+   }
+   const auto result = *event;
++  if (statistics_) statistics_->cardPlayed(result);
+   target = result.target;
+   const auto at = impactPoint(target);
+   if (result.gainedShield > 0) {
+@@ -906,6 +911,7 @@
+   bool poison_tick = false;
+   for (std::size_t i = 0; i < enemies_.size(); ++i) {
+     const auto tick = combat_.tickEnemyPoison(i);
++    if (statistics_) statistics_->poisonTick(tick);
+     if (tick.damage <= 0) continue;
+     poison_tick = true;
+     const auto at = impactPoint(static_cast<int>(i));
+@@ -960,6 +966,7 @@
+   const auto origin = impactPoint(static_cast<int>(index));
+   const auto player = impactPoint(-1);
+   const auto event = combat_.act(index);
++  if (statistics_) statistics_->enemyAction(event);
+   const auto intent = event.intent;
+   const bool slam = intent.type == IntentType::Slam;
+   const bool heavy = intent.type == IntentType::HeavyAttack || slam;
+@@ -1076,6 +1083,10 @@
+     return;
+   }
+ #endif
++  if (statistics_) {
++    if (auto summary = statistics_->finish(combat_))
++      personal::recordBattle(run_, *summary);
++  }
+   if (preview_ && previewReturnRun_)
+     MainMenuScene::showHome(previewReturnRun_);
+   else
+--- a/Classes/BattleScene.h
++++ b/Classes/BattleScene.h
+@@ -15,6 +15,7 @@
+ #include "BattleMotion.h"
+ #include "RunState.h"
+ #include "SoloCombat.h"
++#include "Statistics/AdventureHistory.h"
+ 
+ namespace cocos2d {
+ class EventMouse;
+@@ -158,6 +159,7 @@
+   int selected_ = -1;
+   int hovered_ = -1;
+   solo::Combat combat_;
++  std::optional<statistics::BattleStatistics> statistics_;
+   std::shared_ptr<Preparation> preparation_;
+   cocos2d::Node* loading_ = nullptr;
+   cocos2d::Node* rules_ = nullptr;
+--- a/Classes/CardView.h
++++ b/Classes/CardView.h
+@@ -76,7 +76,8 @@
+ inline void cardFace(Node* parent, Box box, Card card, Hero hero,
+                      bool selected = false, bool affordable = true,
+                      solo::Fortune fortune = solo::Fortune::Middle,
+-                     int shields = -1, bool showFortune = false) {
++                     int shields = -1, bool showFortune = false,
++                     bool upgraded = false) {
+   const auto data = cardInfo(card);
+   const auto theme = cardTheme(data.kind);
+   const float scale = box.w / 140.0f;
+@@ -112,7 +113,7 @@
+         Color4F(0.73f, 0.62f, 0.45f, 1), edge, 5 * scale);
+   panel(parent, {x(5), bandY, box.w - 10 * scale, 30 * scale},
+         ultimate ? dark : theme.ink, edge, 5 * scale);
+-  boxedLabel(parent, data.name,
++  boxedLabel(parent, expansion::displayName({card, upgraded}),
+              {x(10), bandY + 3 * scale, 120 * scale, 23 * scale}, 19 * scale,
+              affordable ? (ultimate ? metal : theme.accent) : Muted, true);
+   artwork(parent, theme.symbol,
+@@ -137,7 +138,7 @@
+          ui::Bronze, 0.6f);
+   }
+   const std::string rules =
+-      showFortune ? solo::cardText({card, grade})
++      showFortune || upgraded ? solo::cardText({card, grade, upgraded})
+       : card == Card::ShieldBash && shields >= 0
+           ? std::to_string(ContentCatalog::shieldBashDamage(
+                 shields, solo::shieldBashPercent(grade))) +
+@@ -156,7 +157,7 @@
+   auto jewel = DrawNode::create();
+   jewel->drawPolygon(points, 4, dark, 1.4f * scale, edge);
+   parent->addChild(jewel);
+-  const auto cost = solo::cardCost({card, grade});
++  const auto cost = solo::cardCost({card, grade, upgraded});
+   boxedLabel(parent, solo::energyText(cost),
+              {x(7), y(10), 29 * scale, 24 * scale}, 20 * scale,
+              affordable ? (selected ? Jade : metal) : Rose, true);
+--- a/Classes/MainMenuLanding.cpp
++++ b/Classes/MainMenuLanding.cpp
+@@ -238,6 +238,19 @@
+           {ui::ControlStyle::Secondary, Copper, art::Shield, "本地演示", false,
+            true, 21});
+ 
++  control(root, {899, 511, 289, 54}, "读取存档",
++          [this] {
++            progressNotice_.clear();
++            navigate(Page::Load);
++          },
++          {ui::ControlStyle::Secondary, Copper, nullptr, "", false, true, 21});
++  control(root, {899, 579, 289, 54}, "冒险历史",
++          [this] {
++            historyPage_ = 0;
++            historyFilter_ = {};
++            navigate(Page::History);
++          },
++          {ui::ControlStyle::Secondary, Copper, nullptr, "", false, true, 21});
+   control(root, {83, 648, 136, 47}, "退出游戏",
+           [this] { navigate(Page::Quit); },
+           {ui::ControlStyle::Quiet, Copper, nullptr, "", false, true, 18});
+--- a/Classes/MainMenuScene.cpp
++++ b/Classes/MainMenuScene.cpp
+@@ -1,5 +1,6 @@
+ #include "MainMenuScene.h"
+ 
++#include <chrono>
+ #include <cstdlib>
+ #include <new>
+ #include <utility>
+@@ -9,7 +10,10 @@
+ #include "AdventureArt.h"
+ #include "BattleScene.h"
+ #include "CardView.h"
++#include "Expansion/Events/EventScene.h"
++#include "Expansion/Upgrade/UpgradePanel.h"
+ #include "MenuControls.h"
++#include "PersonalUi/ProgressPanels.h"
+ #include "base/CCDirector.h"
+ #include "base/CCEventDispatcher.h"
+ #include "base/CCEventListenerKeyboard.h"
+@@ -170,6 +174,10 @@
+ }
+ 
+ void MainMenuScene::back() {
++  if (page_ == Page::Save || page_ == Page::Upgrade) {
++    navigate(Page::Map);
++    return;
++  }
+   if (page_ == Page::Menu)
+     navigate(Page::Quit);
+   else if (page_ == Page::DifficultyGuide)
+@@ -184,8 +192,75 @@
+ 
+ void MainMenuScene::beginRun() {
+   if (navigationPending_) return;
+-  run_ = std::make_shared<RunState>(hero_, difficulty_);
++  const auto seed = static_cast<std::uint64_t>(
++      std::chrono::steady_clock::now().time_since_epoch().count());
++  run_ = std::make_shared<RunState>(hero_, difficulty_, seed);
++  personal::begin(run_);
+   navigate(Page::Map);
++}
++
++void MainMenuScene::progressPage(Node* root) {
++  const personal::PanelButton button =
++      [this, root](ui::Box box, const std::string& title,
++                   std::function<void()> action, bool enabled) {
++        control(root, box, title, std::move(action),
++                {ui::ControlStyle::Secondary, ui::Gold, nullptr, "", false,
++                 enabled, 20});
++      };
++  if (page_ == Page::History) {
++    personal::drawHistoryPanel(root, personal::readHistory(), historyFilter_,
++        historyPage_, button,
++        [this](std::size_t page) {
++          historyPage_ = page;
++          navigate(Page::History);
++        },
++        [this](statistics::HistoryFilter filter) {
++          historyFilter_ = filter;
++          historyPage_ = 0;
++          navigate(Page::History);
++        },
++        [this] { navigate(Page::Menu); });
++    return;
++  }
++  const bool loading = page_ == Page::Load;
++  personal::drawSavePanel(root, loading, hasRun(), personal::readSave(),
++      progressNotice_, button,
++      [this, loading] {
++        if (!loading) {
++          progressNotice_ = personal::fileStatusText(personal::save(run_));
++          navigate(Page::Save);
++          return;
++        }
++        auto loaded = personal::readSave();
++        if (!loaded.run || !loaded.session) {
++          progressNotice_ = personal::fileStatusText(loaded.status);
++          navigate(Page::Load);
++          return;
++        }
++        run_ = std::move(loaded.run);
++        personal::resume(run_, std::move(*loaded.session));
++        hero_ = run_->hero();
++        difficulty_ = run_->difficulty();
++        navigate(Page::Map);
++      },
++      [this, loading] { navigate(loading ? Page::Menu : Page::Map); });
++}
++
++void MainMenuScene::upgradePage(Node* root) {
++  expansion::drawUpgradePanel(root, *run_, upgradeSelection_,
++      [this, root](ui::Box box, const std::string& title,
++                   std::function<void()> action, const ui::ControlLook& look) {
++        control(root, box, title, std::move(action), look);
++      },
++      [this](std::size_t index) {
++        upgradeSelection_ = index;
++        navigate(Page::Upgrade);
++      },
++      [this] {
++        if (upgradeSelection_ && run_->upgradeAtCamp(*upgradeSelection_))
++          navigate(Page::Map);
++      },
++      [this] { navigate(Page::Map); });
+ }
+ 
+ void MainMenuScene::navigate(Page page) {
+@@ -223,6 +298,7 @@
+       dim = 0;
+       break;
+     case Page::Map:
++    case Page::Upgrade:
+       background = art::Route;
+       break;
+     case Page::DifficultyGuide:
+@@ -260,6 +336,14 @@
+       break;
+     case Page::Lobby:
+       lobby(root);
++      break;
++    case Page::Save:
++    case Page::Load:
++    case Page::History:
++      progressPage(root);
++      break;
++    case Page::Upgrade:
++      upgradePage(root);
+       break;
+     case Page::Reward:
+       reward(root);
+@@ -296,6 +380,14 @@
+           [this] { navigate(Page::Menu); }, {ui::ControlStyle::Primary}, true);
+       break;
+   }
++  if ((page_ == Page::Victory || page_ == Page::Defeat) &&
++      personal::historyPending(run_)) {
++    control(root, {480, 552, 320, 46}, "历史写入失败 · 重试",
++            [this] {
++              personal::retryHistory(run_);
++              navigate(page_);
++            }, {ui::ControlStyle::Secondary, ui::Gold, nullptr, "", false, true, 18});
++  }
+   if (keyboardMode_ && defaultAction_) {
+     const auto found =
+         std::find(controls_.begin(), controls_.end(), defaultAction_);
+@@ -314,15 +406,14 @@
+   ui::text(root,
+            std::to_string(run_->hp()) + "/" + std::to_string(run_->maxHp()),
+            980, 79, 18);
+-  ui::text(root, "奖励牌 " + std::to_string(run_->rewards().size()), 1085, 79,
++  ui::text(root, "牌组 " + std::to_string(run_->battleDeck().size()) + " 张", 1085, 79,
+            18, ui::Jade);
+ 
+   ui::artwork(root, art::Energy, {1085, 42, 22, 24});
+   ui::text(root,
+            "能量 " + std::to_string(ContentCatalog::maxEnergy(run_->wins())),
+            1112, 54, 17, ui::Gold);
+-  const auto equipped =
+-      ContentCatalog::equippedRelics(run_->hero(), run_->wins());
++  const auto equipped = run_->equippedRelics();
+   for (std::size_t i = 0; i < equipped.size(); ++i) {
+     const float left = 300.0f + static_cast<float>(i) * 178.0f;
+     const auto relic =
+@@ -374,14 +465,41 @@
+   node({509, 211, 252, 94}, Encounter::Elite);
+   node({509, 437, 252, 94}, Encounter::Infection);
+   node({970, 324, 247, 94}, Encounter::Boss);
+-
+-  const char* instruction = "挑战灰影回廊的最终守卫。";
++  for (std::size_t index = 0; index < 2; ++index) {
++    const auto* state = run_->eventSlot(index);
++    const bool visit = run_->canVisitEvent(index);
++    const bool resolved = state && state->receipt.has_value();
++    const char* detail = resolved ? "已结算 · 查看结果"
++                         : visit ? (index == 0 ? "可探索 · 可跳过" : "营地前探索 · 可跳过")
++                         : run_->wins() < static_cast<int>(index + 1)
++                             ? "战后解锁" : "本阶段已结束";
++    const char* title = state && (visit || resolved)
++                            ? expansion::events::findEvent(*state->event)->name
++                            : (index == 0 ? "？ 回廊奇遇" : "？ 首领前奇遇");
++    const float x = index == 0 ? 62.0f : 970.0f;
++    control(root, {x, 462, 242, 70}, title,
++            [this, index] {
++              if (auto* scene = expansion::events::EventScene::createScene(run_, index)) {
++                navigationPending_ = true;
++                Director::getInstance()->replaceScene(scene);
++              }
++            }, {ui::ControlStyle::Secondary, resolved ? ui::Jade : ui::Gold,
++                nullptr, detail, false, visit, 20});
++  }
++
++  std::string instruction = "挑战灰影回廊的最终守卫。";
+   if (run_->canStart(Encounter::Normal))
+     instruction = "点击「普通战」开始第 1 场战斗。";
+   if (run_->canStart(Encounter::Elite))
+     instruction = "精英会轮流攻防，毒雾里的敌人会让你陷入易伤。";
++  if (const auto slot = run_->upgradedDeckIndex())
++    instruction = "已强化 " + expansion::displayName({run_->battleDeck()[*slot], true}) +
++                  " · 可以挑战首领";
+   if (run_->canResupply()) {
+-    ui::panel(root, {342, 551, 596, 130}, ui::Panel, ui::Bronze, 12);
++    const bool canUpgrade = run_->canUpgradeAtCamp();
++    ui::panel(root, canUpgrade ? ui::Box{299, 551, 682, 130}
++                               : ui::Box{342, 551, 596, 130},
++              ui::Panel, ui::Bronze, 12);
+     ui::text(root, "首领前补给 · 可选一项", 640, 577, 22, ui::Gold, true);
+     const bool hasRest = run_->campHeal() > 0;
+     const bool canRest = hasRest && run_->hp() < run_->maxHp();
+@@ -389,7 +507,8 @@
+         canRest   ? "休整 · 恢复 " + std::to_string(run_->campHeal()) + " 生命"
+         : hasRest ? "生命已满"
+                   : "营地只提供补给牌";
+-    control(root, {363, 605, 267, 52}, rest,
++    control(root, canUpgrade ? ui::Box{319, 605, 202, 52}
++                             : ui::Box{363, 605, 267, 52}, rest,
+             [this] {
+               if (run_->restAtCamp()) navigate(Page::Map);
+             },
+@@ -397,17 +516,32 @@
+              19});
+     const auto card = cardInfo(run_->branchSupply());
+     control(
+-        root, {648, 605, 267, 52}, std::string("取走补给 · ") + card.name,
++        root, canUpgrade ? ui::Box{537, 605, 206, 52}
++                         : ui::Box{648, 605, 267, 52},
++        std::string("取走补给 · ") + card.name,
+         [this] {
+           if (run_->takeCampCard()) navigate(Page::Map);
+         },
+         {ui::ControlStyle::Primary, ui::Gold, nullptr, "", false, true, 19});
++    if (canUpgrade) {
++      control(root, {759, 605, 202, 52}, "强化卡牌",
++              [this] {
++                upgradeSelection_.reset();
++                navigate(Page::Upgrade);
++              },
++              {ui::ControlStyle::Secondary, ui::Gold, nullptr, "", false, true, 19});
++    }
+   } else {
+     ui::panel(root, {344, 589, 592, 55}, ui::Panel, ui::Bronze, 10);
+     ui::text(root, instruction, 640, 616, 20, ui::Gold, true);
+   }
+   control(root, {62, 624, 180, 54}, "返回主菜单",
+           [this] { navigate(Page::Menu); }, {ui::ControlStyle::Secondary});
++  control(root, {1019, 624, 180, 54}, "保存进度",
++          [this] {
++            progressNotice_.clear();
++            navigate(Page::Save);
++          }, {ui::ControlStyle::Secondary});
+ }
+ 
+ void MainMenuScene::lobby(Node* root) {
+@@ -445,10 +579,14 @@
+ }
+ 
+ void MainMenuScene::reward(Node* root) {
+-  ui::header(root, "战斗胜利", "选一张牌加入牌组。跳过也能获得遗物和能量。");
+   const int next_wins = run_->wins() + 1;
+   const auto reward =
+       ContentCatalog::equippedRelics(run_->hero(), next_wins).back();
++  const auto equipped = run_->equippedRelics();
++  const bool alreadyOwned = std::find(equipped.begin(), equipped.end(), reward) != equipped.end();
++  ui::header(root, "战斗胜利",
++             alreadyOwned ? "选一张牌加入牌组。跳过也会提升能量上限。"
++                          : "选一张牌加入牌组。跳过也能获得遗物和能量。");
+   const auto relic = ContentCatalog::relicInfo(reward, run_->difficulty());
+   ui::plate(root, {556, 22, 664, 98}, ui::Panel, ui::Bronze, 12);
+   auto* icon = ui::artwork(root, art::relicIcon(reward), {571, 38, 65, 65});
+@@ -457,7 +595,7 @@
+     icon->runAction(Sequence::create(ScaleTo::create(0.22f, scale * 1.12f),
+                                      ScaleTo::create(0.24f, scale), nullptr));
+   }
+-  ui::boxedLabel(root, std::string("获得遗物 · ") + relic.name,
++  ui::boxedLabel(root, std::string(alreadyOwned ? "已拥有遗物 · " : "获得遗物 · ") + relic.name,
+                  {652, 31, 275, 30}, 23, ui::Gold);
+   ui::boxedLabel(root, relic.effect, {652, 64, 544, 46}, 17, ui::Ink, false,
+                  true);
+--- a/Classes/MainMenuScene.h
++++ b/Classes/MainMenuScene.h
+@@ -7,6 +7,7 @@
+ 
+ #include "2d/CCScene.h"
+ #include "RunState.h"
++#include "Statistics/HistoryOverview.h"
+ 
+ namespace deckbuilder {
+ namespace ui {
+@@ -32,6 +33,10 @@
+     Map,
+     Rules,
+     Lobby,
++    Save,
++    Upgrade,
++    Load,
++    History,
+     Reward,
+     Victory,
+     Defeat,
+@@ -56,6 +61,8 @@
+   void back();
+   bool hasRun() const;
+   void beginRun();
++  void progressPage(cocos2d::Node* root);
++  void upgradePage(cocos2d::Node* root);
+   ui::ActionItem* control(cocos2d::Node* root, ui::Box box,
+                           const std::string& title,
+                           std::function<void()> action,
+@@ -75,5 +82,9 @@
+   ui::ActionItem* defaultAction_ = nullptr;
+   std::vector<ui::ActionItem*> controls_;
+   std::shared_ptr<RunState> run_;
++  std::string progressNotice_;
++  std::size_t historyPage_ = 0;
++  statistics::HistoryFilter historyFilter_;
++  std::optional<std::size_t> upgradeSelection_;
+ };
+ }  // namespace deckbuilder
+--- a/Classes/SoloCombat.cpp
++++ b/Classes/SoloCombat.cpp
+@@ -52,11 +52,13 @@
+ }  // namespace
+ 
+ float cardCost(const HandCard& card) {
+-  const int base = cardInfo(card.card).cost;
+-  if (base != 2) return static_cast<float>(base);
+-  if (card.fortune == Fortune::Lower) return 1.5f;
+-  if (card.fortune == Fortune::Upper) return 2.5f;
+-  return 2.0f;
++  const auto values = expansion::upgradeValues(card.instance());
++  float cost = static_cast<float>(values.info.cost);
++  if (values.info.cost == 2) {
++    if (card.fortune == Fortune::Lower) cost -= 0.5f;
++    if (card.fortune == Fortune::Upper) cost += 0.5f;
++  }
++  return cost - 0.5f * values.energyDiscountHalfUnits;
+ }
+ 
+ std::string energyText(float energy) {
+@@ -90,7 +92,8 @@
+ }
+ 
+ std::string cardText(const HandCard& card) {
+-  const auto& info = cardInfo(card.card);
++  const auto values = expansion::upgradeValues(card.instance());
++  const auto& info = values.info;
+   const auto number = [&](int base) {
+     return std::to_string(adjusted(base, card.fortune));
+   };
+@@ -103,10 +106,11 @@
+     case Card::ArmorBreak:
+       return number(info.damage) + " 伤害\n易伤 2 回合";
+     case Card::ShieldBash:
+-      return "伤害为护盾×" + std::to_string(shieldBashPercent(card.fortune)) +
++      return "伤害为护盾×" +
++             std::to_string(shieldBashPercent(card.fortune) + values.shieldRatioBonus) +
+              "%\n不耗盾，伤害 2–20";
+     case Card::WarCry:
+-      return number(info.shield) + " 护盾，抽 1 张";
++      return number(info.shield) + " 护盾，抽 " + std::to_string(values.drawCount) + " 张";
+     case Card::VenomBlade:
+       return number(info.damage) + " 伤害\n施加 " + number(info.poison) +
+              " 层中毒";
+@@ -156,11 +160,13 @@
+       maxHp(input.maxHp),
+       maxEnergy(ContentCatalog::maxEnergy(input.preview ? 0 : input.wins)),
+       energy(static_cast<float>(maxEnergy)),
+-      draw(input.deck),
++      draw(input.deck.begin(), input.deck.end()),
+       random_(seed),
+       hand_size_(input.handSize),
+       preview_(input.preview) {
+-  for (const auto relic : ContentCatalog::equippedRelics(hero, input.wins)) {
++  auto relics = ContentCatalog::equippedRelics(hero, input.wins);
++  relics.insert(relics.end(), input.additionalRelics.begin(), input.additionalRelics.end());
++  for (const auto relic : relics) {
+     switch (relic) {
+       case Relic::StrengthBadge:
+         badge = true;
+@@ -174,8 +180,12 @@
+     }
+   }
+   shield = badge ? ContentCatalog::difficulty(difficulty).badgeShield : 0;
++  if (input.upgradedDeckIndex && *input.upgradedDeckIndex < draw.size())
++    expansion::tryUpgrade(draw[*input.upgradedDeckIndex]);
+   draw.erase(
+-      std::remove_if(draw.begin(), draw.end(), ContentCatalog::isUltimate),
++      std::remove_if(draw.begin(), draw.end(), [](const expansion::CardInstance& item) {
++        return ContentCatalog::isUltimate(item.card);
++      }),
+       draw.end());
+   unitCount = encounter == Encounter::Elite ? 2 : 1;
+   for (std::size_t i = 0; i < unitCount; ++i) {
+@@ -203,7 +213,7 @@
+   return static_cast<unsigned>(value % bound);
+ }
+ 
+-void Combat::shuffle(std::vector<Card>& cards) {
++void Combat::shuffle(std::vector<expansion::CardInstance>& cards) {
+   if (preview_) return;
+   for (std::size_t i = cards.size(); i > 1; --i) {
+     const auto swap =
+@@ -228,7 +238,8 @@
+         : roll < static_cast<unsigned>(tuning.upperOdds + tuning.middleOdds)
+             ? Fortune::Middle
+             : Fortune::Lower;
+-    hand.push_back({draw.back(), fortune});
++    const auto item = draw.back();
++    hand.push_back({item.card, fortune, item.upgraded});
+     draw.pop_back();
+   }
+ }
+@@ -297,13 +308,14 @@
+   const auto item = hand[index];
+   const Card card = item.card;
+   if (target < 0 && card == Card::SmokeScreen) target = smokeTarget();
+-  const auto& info = cardInfo(card);
++  const auto values = expansion::upgradeValues(item.instance());
++  const auto& info = values.info;
+   const auto scale = [&](int value) { return adjusted(value, item.fortune); };
+   hand.erase(hand.begin() + static_cast<std::ptrdiff_t>(index));
+   energy -= cardCost(item);
+   ++cards_played_;
+   if (!ContentCatalog::isUltimate(card) && card != Card::BloodSiphon)
+-    discard.push_back(card);
++    discard.push_back(item.instance());
+   PlayResult result;
+   result.target = target;
+   const int before = shield;
+@@ -312,11 +324,11 @@
+   if (ContentCatalog::isLimitedHeal(card)) {
+     last_heal_round_ = round;
+     if (++limited_heals_used_ >= 2) {
+-      draw.erase(std::remove_if(draw.begin(), draw.end(),
+-                                ContentCatalog::isLimitedHeal),
+-                 draw.end());
+-      discard.erase(std::remove_if(discard.begin(), discard.end(),
+-                                   ContentCatalog::isLimitedHeal),
++      const auto limited = [](const expansion::CardInstance& other) {
++        return ContentCatalog::isLimitedHeal(other.card);
++      };
++      draw.erase(std::remove_if(draw.begin(), draw.end(), limited), draw.end());
++      discard.erase(std::remove_if(discard.begin(), discard.end(), limited),
+                     discard.end());
+       hand.erase(
+           std::remove_if(hand.begin(), hand.end(),
+@@ -327,7 +339,7 @@
+     }
+     hp = std::min(maxHp, plus(hp, scale(info.heal)));
+   }
+-  if (card == Card::WarCry) drawTo(hand.size() + 1);
++  if (values.drawCount > 0) drawTo(hand.size() + values.drawCount);
+   if (card == Card::LegionKing) king = true;
+   if (card == Card::Biohazard) biohazard = true;
+ 
+@@ -351,7 +363,8 @@
+         base, physical && weak > 0, physical && king);
+     const int raw = card == Card::ShieldBash
+                         ? ContentCatalog::shieldBashDamage(
+-                              before, shieldBashPercent(item.fortune), weak > 0,
++                              before, shieldBashPercent(item.fortune) + values.shieldRatioBonus,
++                              weak > 0,
+                               unit.vulnerable > 0, king)
+                         : ContentCatalog::modifiedDamage(
+                               powered(buffed, burst && biohazard), false,
+@@ -491,7 +504,7 @@
+   core_used_ = false;
+   for (auto& unit : units) unit.acted = false;
+   for (const auto& card : hand) {
+-    if (!ContentCatalog::isUltimate(card.card)) discard.push_back(card.card);
++    if (!ContentCatalog::isUltimate(card.card)) discard.push_back(card.instance());
+   }
+   hand.erase(std::remove_if(hand.begin(), hand.end(),
+                             [](const HandCard& item) {
+@@ -541,14 +554,17 @@
+     mix(unit.charged);
+     mix(unit.rageUsed);
+   }
++  const auto mixCard = [&mix](const expansion::CardInstance& item) {
++    mix(static_cast<int>(item.card) + (item.upgraded ? 32 : 0));
++  };
+   for (const auto& item : hand) {
+-    mix(static_cast<int>(item.card));
++    mixCard(item.instance());
+     mix(static_cast<int>(item.fortune));
+   }
+   mix(-1);
+-  for (Card card : draw) mix(static_cast<int>(card));
++  for (const auto& card : draw) mixCard(card);
+   mix(-2);
+-  for (Card card : discard) mix(static_cast<int>(card));
++  for (const auto& card : discard) mixCard(card);
+   return value;
+ }
+ 
+--- a/Classes/SoloCombat.h
++++ b/Classes/SoloCombat.h
+@@ -9,6 +9,7 @@
+ #include <vector>
+ 
+ #include "ContentCatalog.h"
++#include "Expansion/Upgrade/CardUpgrade.h"
+ 
+ namespace deckbuilder::solo {
+ enum class Fortune { Upper, Middle, Lower, Legendary };
+@@ -16,8 +17,10 @@
+ struct HandCard {
+   Card card;
+   Fortune fortune;
++  bool upgraded = false;
++  expansion::CardInstance instance() const { return {card, upgraded}; }
+   bool operator==(const HandCard& other) const {
+-    return card == other.card && fortune == other.fortune;
++    return instance() == other.instance() && fortune == other.fortune;
+   }
+ };
+ 
+@@ -31,6 +34,8 @@
+   unsigned handSize = 4;
+   std::vector<Card> deck;
+   bool preview = false;
++  std::optional<std::size_t> upgradedDeckIndex;
++  std::vector<Relic> additionalRelics;
+ };
+ 
+ struct Unit {
+@@ -109,8 +114,8 @@
+   int weak = 0;
+   int vulnerable = 0;
+   std::vector<HandCard> hand;
+-  std::vector<Card> draw;
+-  std::vector<Card> discard;
++  std::vector<expansion::CardInstance> draw;
++  std::vector<expansion::CardInstance> discard;
+   std::array<Unit, 2> units{};
+   std::size_t unitCount = 0;
+   bool playerPhase = true;
+@@ -126,7 +131,7 @@
+  private:
+   std::uint64_t nextRandom();
+   unsigned randomBelow(unsigned end);
+-  void shuffle(std::vector<Card>& cards);
++  void shuffle(std::vector<expansion::CardInstance>& cards);
+   bool deal(unsigned normalCount, bool rollUltimate);
+   int smokeTarget() const;
+   void drawTo(std::size_t count);
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -64,8 +64,24 @@
+      Classes/ContentCatalog.cpp
+      Classes/SoloCombat.cpp
+      Classes/AdventureRun.cpp
++     Classes/Expansion/Upgrade/CardUpgrade.cpp
++     Classes/Expansion/Upgrade/AdventureUpgrade.cpp
++     Classes/Expansion/Upgrade/UpgradePanel.cpp
++     Classes/Expansion/Events/EventCatalog.cpp
++     Classes/Expansion/Events/EventManager.cpp
++     Classes/Expansion/Events/AdventureEventAccess.cpp
++     Classes/Expansion/Events/EventScene.cpp
++     Classes/Expansion/Persistence/EventStateCodec.cpp
+      Classes/BattleMotion.cpp
+      Classes/BattleHud.cpp
++     Classes/Persistence/RecordFile.cpp
++     Classes/Persistence/AdventureSave.cpp
++     Classes/Persistence/AdventureRestore.cpp
++     Classes/Statistics/AdventureHistory.cpp
++     Classes/Statistics/HistoryOverview.cpp
++     Classes/Statistics/AdventureSession.cpp
++     Classes/PersonalUi/PersonalProgress.cpp
++     Classes/PersonalUi/ProgressPanels.cpp
+      )
+ list(APPEND GAME_HEADER
+      Classes/AppDelegate.h
+@@ -80,6 +96,20 @@
+      Classes/ContentCatalog.h
+      Classes/SoloCombat.h
+      Classes/AdventureRun.h
++     Classes/Expansion/Upgrade/CardUpgrade.h
++     Classes/Expansion/Upgrade/UpgradePanel.h
++     Classes/Expansion/Events/AdventureEvent.h
++     Classes/Expansion/Events/EventManager.h
++     Classes/Expansion/Events/RunEvents.h
++     Classes/Expansion/Events/EventScene.h
++     Classes/Expansion/Persistence/EventStateCodec.h
++     Classes/Persistence/RecordFile.h
++     Classes/Persistence/AdventureSave.h
++     Classes/Statistics/AdventureHistory.h
++     Classes/Statistics/HistoryOverview.h
++     Classes/Statistics/AdventureSession.h
++     Classes/PersonalUi/PersonalProgress.h
++     Classes/PersonalUi/ProgressPanels.h
+      )
+ 
+ if(ANDROID)
+--- a/Tests/Adventure/CMakeLists.txt
++++ b/Tests/Adventure/CMakeLists.txt
+@@ -10,6 +10,10 @@
+     ../../Classes/ContentCatalog.cpp
+     ../../Classes/SoloCombat.cpp
+     ../../Classes/AdventureRun.cpp
++    ../../Classes/Expansion/Upgrade/CardUpgrade.cpp
++    ../../Classes/Expansion/Events/EventCatalog.cpp
++    ../../Classes/Expansion/Events/EventManager.cpp
++    ../../Classes/Expansion/Events/AdventureEventAccess.cpp
+ )
+ target_include_directories(AdventureRunDemo PRIVATE ../../Classes)
+ target_compile_features(AdventureRunDemo PRIVATE cxx_std_17)
