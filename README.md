@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 黄楚雄 | 2554411 | 单机冒险、卡牌与战斗规则、界面与美术接入 | [单机核心与基础工程](members/2554411-huangchuxiong/) · [个人说明](members/2554411-huangchuxiong/README.md) |
 | 李佳明 | 2553829 | 随机事件、营地强化、地图存档、战斗统计与历史 | [冒险扩展与测试](members/2553829-lijiaming/) · [个人说明](members/2553829-lijiaming/README.md) |
-| 刘林栖 | 2554408 | 联机模块 | 已提交个人目录占位文件，联机源码与测试记录待补 |
+| 刘林栖 | 2554408 | 联机模块 | [双人局域网联机模块](members/2554408-liulinqi/) · [个人说明](members/2554408-liulinqi/README.md) |
 
 两位已提交成员的独立代码与测试保留在各自目录。李佳明的个人分支通过 [合并请求 #1](https://github.com/huangyi200607/programming-paradigms-group-51-huangchuxiong-liulinqi-lijiaming/pull/1) 合入主分支，原有提交历史可查。主菜单、战斗场景和冒险状态在团队整合版中有共同接入改动，个人目录用于核查分工。
 
