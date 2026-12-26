@@ -11,9 +11,9 @@
 | 双人局域网合作 | ZIP 中的 Source/Classes/Network、Coop，README.md 有双机操作步骤 |
 | C++ 特性、对象职责和结算顺序 | ZIP 中的 Docs/Design.md |
 | 可复现测试 | ZIP 中的 Verify 和 Docs/Tests.md，整理时 11 项测试在 Win32 Release 下通过 |
-| AI 辅助记录和第三方来源 | ZIP 中的 Docs/AI-Dialogue.md、Docs/Team/刘林栖_AI使用记录.md、Docs/Sources.md、引擎 licenses 目录 |
+| AI 辅助记录和第三方来源 | ZIP 中的 Docs/AI-Dialogue.md、Docs/Team/刘林栖_AI使用记录.md、Docs/Team/李佳明_事后整理的开发记录.md、Docs/Sources.md、引擎 licenses 目录 |
 | 个人 Git 提交记录 | 仓库中已有黄楚雄、李佳明和刘林栖的个人代码提交，李佳明的分支与合并历史可查 |
 
-当前 GitHub 仓库保留了三位成员的个人源码目录。刘林栖已追加联机源码和 AI 使用情况总结，压缩包内也收入了该记录。李佳明的原始 AI 对话与刘林栖的逐轮 AI 对话尚未取得。现有总结不能代替课程要求的原始对话记录。
+当前 GitHub 仓库保留了三位成员的个人源码目录。刘林栖已追加联机源码和 AI 使用情况总结，压缩包内也收入了该记录。李佳明提供的“对话记录.md”已原样收入压缩包，并按其内容标为事后整理记录。该文件开头声明问答根据补丁、编译日志和测试事后编写，时间按开发顺序拟定，不代表实际收发时间。因此李佳明的原始 AI 对话与刘林栖的逐轮 AI 对话仍未取得，现有总结和重建记录不能代替课程要求的原始对话记录。
 
 刘林栖的个人文档称曾完成本机双开和局域网双机测试，本次重新打包未独立复测双机。答辩时可按 ZIP 内 Docs/Tests.md 再做现场验收。
