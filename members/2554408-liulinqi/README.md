@@ -32,19 +32,19 @@
 
 生成的 `DeckBuilder.exe` 位于 `win32-build/bin/DeckBuilder/Release/`。若同目录缺少 DLL 或 `Resources`，可从已有发布目录复制。联机测试方式为本机双开 `127.0.0.1` 与局域网双机两种。
 
-（日期）在组仓库基线的临时副本实测 Win32 Release 编译通过；单机原有 ctest 全部通过（Adventure 1 项、Acceptance 5 项、Expansion 4 项，共 10/10）。联机功能通过本机双开与局域网双机手动验证完整流程：建房 / 加入 / 准备 / 难度切换、地图双方同意、P1/P2 回合交替、双方各自选牌与营地补给、牌组 / 强化 / 血量继承、战败进入结束页并返回主菜单不残留、返回主菜单后单机不误判联机。未新增自动化联机测试；未另行校验图形界面以外的平台。
+2026-12-26 在本地完整源码目录实测 Win32 Release 编译通过；单机原有 ctest 全部通过（Adventure 1 项、Acceptance 5 项、Expansion 4 项，共 10/10）。联机规则自动化测试（`Tests/Coop`，纯 C++、不依赖 Cocos）实测 2/2 通过：`CoopCombatTest` 覆盖初始状态、出牌与回合顺序、状态序列化幂等、本地视角、绝世牌保底；`NetProtocolTest` 覆盖协议序列化 / 解析与字段转义。联机功能通过本机双开与局域网双机手动验证完整流程：建房 / 加入 / 准备 / 难度切换、地图双方同意、P1/P2 回合交替、双方各自选牌与营地补给、牌组 / 强化 / 血量继承、战败进入结束页并返回主菜单不残留、返回主菜单后单机不误判联机。Winsock2 真实连接稳定性、`BattleScene` 渲染与双端交互流程仍以手动测试为主；未另行校验图形界面以外的平台。
 
 ## 个人版本与团队终版的对应关系
 
 本目录记录我负责的联机模块，直接基于小组仓库基线整合，未单独构建独立版本。联机模块依赖单机核心（`AppDelegate`、`MainMenuScene` 原版、`BattleScene` 原版、`SoloCombat`、`ContentCatalog`、`AdventureRun`、`BattleMotion`、`BattleHud`、`BoardUi`、`CardView`、`AdventureArt`、`RunState`）与存档 / 事件 / 升级模块（`Expansion/`、`Persistence/`、`Statistics/`、`PersonalUi/`），单独拆出无法编译运行。完整游戏的构建、启动和联机准备见团队最终交付包。
 
-逐文件对照表：新增 8 个联机实现文件、8 个原有文件的接入改动、2 个新增文档。组员原有文件的接入改动保存在 `NetworkCoopDelivery.md` 记录中。
+逐文件对照表：新增 8 个联机实现文件、8 个原有文件的接入改动、2 个新增文档、3 个联机测试文件。组员原有文件的接入改动保存在 `NetworkCoopDelivery.md` 记录中。
 
-Codex 据此编写了联机网络层、会话层、规则层代码及接入改动，并协助编译验证和整理文档。相关 AI 对话记录见 `docs/AIUsageRecord.md`。本模块的完整设计与验证见 [NetworkCoopDelivery.md](./docs/NetworkCoopDelivery.md)。
+Codex 据此编写了联机网络层、会话层、规则层代码及接入改动，并协助编译验证和整理文档。相关 AI 对话记录见 [AIUsageRecord.md](./docs/AIUsageRecord.md)。本模块的完整设计与验证见 [NetworkCoopDelivery.md](./docs/NetworkCoopDelivery.md)。
 
 ## 逐文件说明
 
-查看 8 个新增联机实现、8 个原有文件的接入改动和 2 个新增文档
+查看 8 个新增联机实现、8 个原有文件的接入改动、2 个新增文档和 3 个联机测试文件
 
 ### 新增的 8 个联机实现文件
 
@@ -75,6 +75,14 @@ Codex 据此编写了联机网络层、会话层、规则层代码及接入改�
 | --- | --- | --- |
 | 交付说明 | [NetworkCoopDelivery.md](./docs/NetworkCoopDelivery.md) | 功能、协议、流程、测试、已知限制 |
 | AI 使用记录 | [AIUsageRecord.md](./docs/AIUsageRecord.md) | AI 使用方式、采纳与未采纳说明、人工验证 |
+
+### 新增的 3 个联机测试文件
+
+| 功能 | 文件 | 用途 |
+| --- | --- | --- |
+| 测试构建 | [CMakeLists.txt](./Tests/Coop/CMakeLists.txt) | 独立测试工程，编译 CoopCombat / NetProtocol 与其依赖，注册 ctest |
+| 规则测试 | [CoopCombatTest.cpp](./Tests/Coop/CoopCombatTest.cpp) | 初始状态、出牌与回合顺序、状态序列化幂等、本地视角、绝世牌保底 |
+| 协议测试 | [NetProtocolTest.cpp](./Tests/Coop/NetProtocolTest.cpp) | 文本协议序列化 / 解析、特殊字符转义、空消息处理 |
 
 ## 说明与限制
 
