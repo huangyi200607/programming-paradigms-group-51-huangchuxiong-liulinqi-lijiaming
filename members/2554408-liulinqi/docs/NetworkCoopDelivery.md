@@ -271,7 +271,8 @@
   
 ---
 
-## 十、补充: C++ 特性使用说明
+## 十、补充
+### 1.C++ 特性使用说明
 本模块使用了以下 C++ 特性（每项说明使用场景、为什么用、解决什么问题）：
 
 - **`std::optional`（C++17）**：
@@ -285,6 +286,20 @@
 - **类与多态**：`BattleScene : Scene`、`MainMenuScene : Scene` 重写 `update / onExit / init`
 - **`std::thread` + `std::mutex` + `std::lock_guard` + `std::atomic`**：`NetSession` 后台接收线程与主线程解耦，RAII 自动加解锁
 - **`std::clamp` / 结构化绑定 / `std::string_view`**（C++17）：范围约束、一次解构多字段、只读字符串零拷贝
+
+### 2.联机规则测试（`Tests/Coop`）
+
+新增独立的纯 C++ 测试工程，不依赖 Cocos 引擎：
+
+- **`CoopCombatTest`**：初始状态（敌人血量 ×2、双方独立英雄、手牌数）、出牌与回合顺序（P1→P2→敌方→下一回合）、`makeStateMessage` / `applyState` 幂等、`makeViewForPlayer` 本地视角、绝世牌保底触发
+- **`NetProtocolTest`**：文本协议序列化 / 解析、字段转义（含 `|` 和换行）、空消息处理
+
+构建与运行（需在完整工程中运行，因测试依赖 `SoloCombat`、`ContentCatalog`、`CardUpgrade` 等单机核心文件）：
+
+```powershell
+cmake -S Tests/Coop -B Tests/Coop/build -G "Visual Studio 18 2026" -A Win32
+cmake --build Tests/Coop/build --config Release
+ctest --test-dir Tests/Coop/build -C Release --output-on-failure
 
 原交付与既有测试保持不动；联机分支全部在 `session.inRoom()` 或 `coopMode_` 内判断，
 单机流程不受影响。
