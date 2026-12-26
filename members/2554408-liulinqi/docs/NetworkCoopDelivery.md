@@ -215,7 +215,7 @@
 
 ---
 
-## 七、双机测试步骤
+## 七、双机测试步骤(包含联机准备部分)
 
 1. 两台电脑接入同一局域网（或同一台电脑双开测试）。
 2. 一端进入「双人大厅」→「创建房间（监听 7777）」，界面会显示本机局域网 IP。
@@ -268,6 +268,23 @@
   `Classes/Coop/`（`CoopSession`、`CoopCombat`）。
 - **本人接入修改**：`CMakeLists.txt`、`AdventureRun.h/.cpp`、
   `MainMenuScene.h/.cpp`、`BattleScene.h/.cpp`、`BattleHud.cpp`。
+  
+---
+
+## 十、补充: C++ 特性使用说明
+本模块使用了以下 C++ 特性（每项说明使用场景、为什么用、解决什么问题）：
+
+- **`std::optional`（C++17）**：
+  - 场景：`CoopPlayerState` 的 `pendingStart_`、`localProposal_`、`AdventureRun::upgradedDeckIndex_`
+  - 为什么用：表达"未指定/未选择"的语义
+  - 解决什么：避免用合法下标 0 或空字符串充当"空值"，防止误判
+- **`std::map<std::string, std::string>`**：作为 `NetMessage::fields` 字段容器，免去第三方 JSON 依赖
+- **`std::deque`**：`NetSession` 消息队列和 `CoopSession` 冒险消息队列，FIFO 消费，两端增删高效
+- **`std::array`**：`CoopCombat::players_`（固定 2 人）、`units`，编译期定长，无动态分配
+- **STL 算法 + 迭代器**：`std::find`、`std::remove_if`、`std::any_of`、`std::count_if` 清理手牌、判定胜负、统计
+- **类与多态**：`BattleScene : Scene`、`MainMenuScene : Scene` 重写 `update / onExit / init`
+- **`std::thread` + `std::mutex` + `std::lock_guard` + `std::atomic`**：`NetSession` 后台接收线程与主线程解耦，RAII 自动加解锁
+- **`std::clamp` / 结构化绑定 / `std::string_view`**（C++17）：范围约束、一次解构多字段、只读字符串零拷贝
 
 原交付与既有测试保持不动；联机分支全部在 `session.inRoom()` 或 `coopMode_` 内判断，
 单机流程不受影响。
