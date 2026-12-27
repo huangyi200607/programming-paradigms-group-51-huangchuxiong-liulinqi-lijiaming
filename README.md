@@ -16,7 +16,7 @@
 
 本仓库包含三位成员的个人模块、源码及说明。[完整项目压缩包](releases/DeckBuilder_Final_Submission.zip)放在 releases 目录，使用 Git LFS 存储。它包含完整游戏的引擎、图形资源、可执行程序、Win32 Release 构建和联机整合内容。下载完整 ZIP 后，先打开其中的“开始阅读.html”，再按根目录 README 运行或编译。[课程要求与交付核对](SUBMISSION.md)列出已完成内容和待补记录。
 
-- [黄楚雄的单机规则测试与构建说明](members/2554411-huangchuxiong/README.md)
+- [黄楚雄的单机规则测试与构建说明](members/2554411-huangchuxiong/README.md) · [AI 对话摘录及源码对照](members/2554411-huangchuxiong/docs/AI-Module-Index.md)
 - [李佳明的个人模块、测试入口与分工说明](members/2553829-lijiaming/README.md)
 - [李佳明的 AI 使用说明](members/2553829-lijiaming/docs/MyContribution.md)
 - [刘林栖的联机代码与个人说明](members/2554408-liulinqi/README.md)
