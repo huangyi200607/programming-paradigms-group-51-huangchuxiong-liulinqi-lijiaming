@@ -2,13 +2,15 @@
 
 2026 年《程序设计范式》期末项目 · 第 51 组 · 选题三
 
+**[按文件查负责人](CONTRIBUTIONS.md)　·　[下载分工表 CSV](CONTRIBUTIONS.csv)**　表中列出 86 个文件。多人修改的 13 个文件按成员写明函数、字段或接入位置。
+
 ## 成员与代码入口
 
 | 成员 | 学号 | 负责内容 | 当前 Git 记录 |
 | --- | --- | --- | --- |
-| 黄楚雄 | 2554411 | 单机冒险、卡牌与战斗规则、界面与美术接入 | [单机核心与基础工程](members/2554411-huangchuxiong/) · [个人说明](members/2554411-huangchuxiong/README.md) |
-| 李佳明 | 2553829 | 随机事件、营地强化、地图存档、战斗统计与历史 | [冒险扩展与测试](members/2553829-lijiaming/) · [个人说明](members/2553829-lijiaming/README.md) |
-| 刘林栖 | 2554408 | 联机模块 | [双人局域网联机模块](members/2554408-liulinqi/) · [个人说明](members/2554408-liulinqi/README.md) |
+| 黄楚雄 | 2554411 | 单机冒险、卡牌结算、地狱难度搜索、菜单与战斗表现、美术接入和单机测试。主要文件包括 ContentCatalog.cpp、AdventureRun.cpp、SoloCombat.cpp、BattleMotion.cpp | [单机核心与基础工程](members/2554411-huangchuxiong/) · [个人说明](members/2554411-huangchuxiong/README.md) |
+| 李佳明 | 2553829 | 存读档、统计与历史、随机事件、营地强化及对应界面与测试。主要文件包括 EventManager.cpp、CardUpgrade.cpp、AdventureSave.cpp、AdventureSession.cpp | [冒险扩展与测试](members/2553829-lijiaming/) · [个人说明](members/2553829-lijiaming/README.md) |
+| 刘林栖 | 2554408 | TCP 通信、房间准备、双人战斗、地图与奖励同步、联机测试。主要文件包括 NetSession.cpp、NetProtocol.cpp、CoopSession.cpp、CoopCombat.cpp | [双人局域网联机模块](members/2554408-liulinqi/) · [个人说明](members/2554408-liulinqi/README.md) |
 
 三位成员的个人代码和说明保留在各自目录。李佳明的个人分支通过 [合并请求 #1](https://github.com/huangyi200607/programming-paradigms-group-51-huangchuxiong-liulinqi-lijiaming/pull/1) 合入主分支，原有提交历史可查。主菜单、战斗场景和冒险状态在团队整合版中有共同接入改动，个人目录用于核查分工。
 

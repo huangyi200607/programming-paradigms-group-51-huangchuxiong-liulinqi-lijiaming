@@ -1,5 +1,7 @@
 # 第 51 组《尖塔契约》交付核对
 
+**[按文件查负责人](CONTRIBUTIONS.md)　·　[下载分工表 CSV](CONTRIBUTIONS.csv)**　表中列出 86 个文件。多人修改的 13 个文件按成员写明函数、字段或接入位置。
+
 课程选题为“联机卡组构筑冒险”。[下载完整项目压缩包](releases/DeckBuilder_Final_Submission.zip)。下载后完整解压，先打开根目录的“开始阅读.html”，试玩程序为 DeckBuilder/Play/DeckBuilder.exe。压缩包含 Cocos2d-x 4.0 引擎、C++17 游戏源码、测试、Win32 Release 程序、DLL、资源和项目文档。大文件通过 Git LFS 存储，网页上下载得到的应为完整 ZIP。
 
 ## 对照课程说明
@@ -10,7 +12,7 @@
 | 单机冒险、分支、战后选牌与首领 | ZIP 中的 Docs/Design.md、Source/Classes/AdventureRun.cpp、SoloCombat.cpp |
 | 双人局域网合作 | ZIP 中的 Source/Classes/Network、Coop，README.md 有双机操作步骤 |
 | C++ 特性、对象职责和结算顺序 | ZIP 中的 Docs/Design.md |
-| 可复现测试 | ZIP 中的 Verify 和 Docs/Tests.md，整理时 11 项测试在 Win32 Release 下通过 |
+| 可复现测试 | ZIP 中的 Verify 和 Docs/Tests.md，含双人规则与协议测试，Win32 Release 下 13 项全部通过 |
 | AI 辅助记录和第三方来源 | ZIP 中的 Docs/AI-Dialogue.md、Docs/Team/刘林栖_AI使用记录.md、Docs/Team/李佳明_事后整理的开发记录.md、Docs/Sources.md、引擎 licenses 目录 |
 | 个人 Git 提交记录 | 仓库中已有黄楚雄、李佳明和刘林栖的个人代码提交，李佳明的分支与合并历史可查 |
 
